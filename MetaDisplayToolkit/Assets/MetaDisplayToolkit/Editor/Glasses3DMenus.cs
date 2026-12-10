@@ -71,7 +71,10 @@ namespace MetaDisplay.Editor
             RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
             RenderSettings.ambientLight = new Color(0.5f, 0.52f, 0.58f);
 
-            new GameObject("Meta Display Manager").AddComponent<MetaDisplayManager>();
+            var manager = new GameObject("Meta Display Manager").AddComponent<MetaDisplayManager>();
+            // Phone screen off: the avatar keeps animating from baked frames and the action buttons keep working.
+            manager.keepAliveInBackground = true;
+            manager.autopilot = true;
 
             var avatarGo = new GameObject("Avatar");
             var avatar = avatarGo.AddComponent<SampleAvatar>();

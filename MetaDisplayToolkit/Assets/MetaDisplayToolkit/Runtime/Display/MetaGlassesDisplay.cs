@@ -57,6 +57,12 @@ namespace MetaDisplay
         /// <summary>Sends an already serialized layout (GlassesNode format).</summary>
         public static int ShowJson(string layoutJson)
         {
+            MetaAutopilot.OnContentSent();
+            return SendLayout(layoutJson);
+        }
+
+        static int SendLayout(string layoutJson)
+        {
             LastLayoutJson = layoutJson;
             int id = s_NextRequest++;
             MetaNative.Call("MDDisplay", "sendLayout", layoutJson, id);
@@ -64,11 +70,12 @@ namespace MetaDisplay
         }
 
         /// <summary>Re-sends the last screen (e.g. after the display woke up or reconnected).</summary>
-        public static int Resend() => string.IsNullOrEmpty(LastLayoutJson) ? -1 : ShowJson(LastLayoutJson);
+        public static int Resend() => string.IsNullOrEmpty(LastLayoutJson) ? -1 : SendLayout(LastLayoutJson);
 
         public static void Clear()
         {
             LastLayoutJson = null;
+            MetaAutopilot.OnContentSent();
             MetaNative.Call("MDDisplay", "clear");
         }
 
@@ -77,6 +84,7 @@ namespace MetaDisplay
         /// <summary>Plays an MP4 from an HTTPS URL (up to 400 px per side and 70,000 px). The video takes the whole screen.</summary>
         public static int PlayVideo(string httpsUrl)
         {
+            MetaAutopilot.OnContentSent();
             int id = s_NextRequest++;
             MetaNative.Call("MDDisplay", "playVideo", httpsUrl, id);
             return id;

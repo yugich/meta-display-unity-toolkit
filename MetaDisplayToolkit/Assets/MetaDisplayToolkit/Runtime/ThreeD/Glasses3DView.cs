@@ -13,7 +13,7 @@ namespace MetaDisplay
     /// </summary>
     [DisallowMultipleComponent]
     [AddComponentMenu("Meta Display/Glasses 3D View")]
-    public class Glasses3DView : MonoBehaviour
+    public class Glasses3DView : MonoBehaviour, MetaAutopilot.IScreen
     {
         [Serializable] public class ActionEvent : UnityEvent<string> { }
 
@@ -57,6 +57,8 @@ namespace MetaDisplay
         // ── Baked frames ──
         [Tooltip("Bakes every pose when the scene starts (otherwise the first time the Baked strategy is used).")]
         public bool bakeOnStart;
+        [Tooltip("Live frames + MetaAutopilot: bakes the poses when shown, so the glasses keep animating (and the action buttons keep working) while the app is in the background.")]
+        public bool bakeForBackground = true;
 
         // ── Video clips ──
         [Tooltip("Base HTTPS URL of the MP4 clips: <base>/<action>.mp4 (when the pose has no Video URL).")]
@@ -157,6 +159,7 @@ namespace MetaDisplay
         void OnEnable()
         {
             if (!s_All.Contains(this)) s_All.Add(this);
+            MetaAutopilot.Register(this);
             MetaGlassesDisplay.Sent += OnSent;
             MetaGlassesDisplay.SendFailed += OnSendFailed;
             MetaGlassesDisplay.StateChanged += OnDisplayState;
@@ -167,6 +170,7 @@ namespace MetaDisplay
         void OnDisable()
         {
             s_All.Remove(this);
+            MetaAutopilot.Unregister(this);
             MetaGlassesDisplay.Sent -= OnSent;
             MetaGlassesDisplay.SendFailed -= OnSendFailed;
             MetaGlassesDisplay.StateChanged -= OnDisplayState;
@@ -217,7 +221,7 @@ namespace MetaDisplay
             m_TargetYaw = m_Yaw = 0f;
             ResolveTarget();
             if (m_OwnsCamera) FrameTarget();
-            m_Baked.Clear();
+            ClearBaked();
             m_LayoutDirty = true;
         }
 
@@ -290,8 +294,13 @@ namespace MetaDisplay
             m_SendRequested = true;
             m_LastBakedFrame = -1;
             m_Capture.InvalidateSignature();
+            MetaAutopilot.Sync();
             switch (strategy)
             {
+                case Glasses3DStrategy.LiveFrames:
+                    // The autopilot plays baked frames while Unity is paused (Live frames need Unity).
+                    if (bakeForBackground && MetaAutopilot.Enabled && !IsBaking && m_Baked.Count == 0) Bake();
+                    break;
                 case Glasses3DStrategy.BakedFrames:
                     if (!IsBaking && !HasBaked(CurrentAction ?? idleAction)) Bake();
                     break;
@@ -320,6 +329,7 @@ namespace MetaDisplay
             Hide();
             strategy = newStrategy;
             ResetMetrics();
+            MetaAutopilot.Sync();
             if (wasShowing || (showWhenDisplayReady && MetaGlassesDisplay.IsReady)) Show();
         }
 
@@ -429,8 +439,8 @@ namespace MetaDisplay
             m_SendRequested = true;
             if (m_Baked.Count > 0 && (m_BakedResolution != resolution || m_BakedQuality != jpegQuality))
             {
-                m_Baked.Clear();
-                if (strategy == Glasses3DStrategy.BakedFrames) Bake();
+                ClearBaked();
+                if (strategy == Glasses3DStrategy.BakedFrames || (bakeForBackground && MetaAutopilot.Enabled)) Bake();
             }
         }
 
@@ -458,7 +468,7 @@ namespace MetaDisplay
             IsBaking = true;
             BakeProgress = 0f;
             EnsureRendering();
-            m_Baked.Clear();
+            ClearBaked();
             m_RegisteredKeys.Clear();
             int total = 0;
             foreach (var p in poses) total += Mathf.Max(1, p.frames);
@@ -487,7 +497,14 @@ namespace MetaDisplay
             m_BakeRoutine = null;
             m_LastBakedFrame = -1;
             if (!string.IsNullOrEmpty(CurrentAction)) PlayLocal(CurrentAction);
+            MetaAutopilot.Sync();
             Baked?.Invoke();
+        }
+
+        void ClearBaked()
+        {
+            if (m_Baked.Count > 0) MetaAutopilot.ForgetFrames(FramePrefix);
+            m_Baked.Clear();
         }
 
         /// <summary>
@@ -689,7 +706,8 @@ namespace MetaDisplay
                 image.ImageKey = key;
             }
             var root = LayoutBuilder != null ? LayoutBuilder(image) : BuildLayout(image);
-            int id = MetaGlassesDisplay.Show(root);
+            int id;
+            using (MetaAutopilot.Showing(AutopilotKey, CurrentAction ?? idleAction)) id = MetaGlassesDisplay.Show(root);
             m_InFlight[id] = new Pending { Time = Time.realtimeSinceStartup, Bytes = jpg.Length };
             m_Metrics.LastBytes = jpg.Length;
             m_BytesSum += jpg.Length;
@@ -714,7 +732,11 @@ namespace MetaDisplay
                 {
                     if (b == null || string.IsNullOrEmpty(b.label)) continue;
                     var button = b;
-                    group.Add(Glasses.Button(button.label, () => OnLayoutButton(button), button.style));
+                    var node = Glasses.Button(button.label, () => OnLayoutButton(button), button.style);
+                    // In the background the bridge plays the action on its own (onClick waits for the app).
+                    if (!string.IsNullOrEmpty(button.action) && !button.action.StartsWith("rotate:", StringComparison.OrdinalIgnoreCase))
+                        node.BackgroundAction = MetaAutopilot.PlayPrefix + button.action;
+                    group.Add(node);
                 }
                 root.Add(group);
             }
@@ -745,7 +767,8 @@ namespace MetaDisplay
                 Debug.LogWarning($"[MetaDisplay] Glasses3DView: no MP4 URL for '{action}'. Set Video base URL or the pose's Video URL.", this);
                 return;
             }
-            int id = MetaGlassesDisplay.PlayVideo(url);
+            int id;
+            using (MetaAutopilot.Showing(AutopilotKey, action)) id = MetaGlassesDisplay.PlayVideo(url);
             m_InFlight[id] = new Pending { Time = Time.realtimeSinceStartup, Bytes = 0 };
         }
 
@@ -761,6 +784,83 @@ namespace MetaDisplay
                 PlayLocal(idleAction);
                 PlayVideoFor(idleAction);
             }
+        }
+
+        // ───────────────────────── Background (MetaAutopilot) ─────────────────────────
+
+        /// <summary>Key of this view in the autopilot package ("g3d:" + object name).</summary>
+        public string AutopilotKey => "g3d:" + name;
+
+        string FramePrefix => "frames/" + AutopilotKey + "/";
+
+        ImageNode FrameSlotImage() =>
+            new ImageNode { Url = MetaAutopilot.FrameSlot, Size = GlassesImageSize.Fill, CornerRadius = GlassesCornerRadius.None, FlexGrow = 1f, FlexShrink = 1f };
+
+        string MetaAutopilot.IScreen.AutopilotKey => AutopilotKey;
+
+        MetaAutopilot.Export MetaAutopilot.IScreen.ExportAutopilot(bool dryRun)
+        {
+            switch (strategy)
+            {
+                case Glasses3DStrategy.LiveFrames:
+                case Glasses3DStrategy.BakedFrames:
+                {
+                    // Same layout as the frames sent from Unity, with a slot that receives each baked frame.
+                    var image = FrameSlotImage();
+                    var e = MetaAutopilot.ExportLayout(LayoutBuilder != null ? LayoutBuilder(image) : BuildLayout(image), dryRun, "frames");
+                    if (e == null) return null;
+                    e.Idle = idleAction;
+                    if (IsBaking) return e; // frames come with the next export, when baking ends
+                    foreach (var kv in m_Baked)
+                    {
+                        var action = new MetaAutopilot.ExportAction { Name = kv.Key, Fps = kv.Value.Fps, Loop = kv.Value.Loop };
+                        for (int i = 0; i < kv.Value.Jpgs.Count; i++)
+                        {
+                            string key = FramePrefix + kv.Key + "/" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                            MetaAutopilot.UploadFrame(key, kv.Value.Jpgs[i]);
+                            action.Frames.Add(key);
+                        }
+                        e.Actions.Add(action);
+                    }
+                    return e;
+                }
+                case Glasses3DStrategy.VideoClips:
+                {
+                    var e = new MetaAutopilot.Export { Kind = "clips", Idle = idleAction };
+                    foreach (var action in Actions)
+                    {
+                        var url = VideoUrlFor(action);
+                        if (string.IsNullOrEmpty(url)) continue;
+                        var pose = FindPose(action);
+                        e.Actions.Add(new MetaAutopilot.ExportAction { Name = action, Loop = pose != null ? pose.loop : action == idleAction, Url = url });
+                    }
+                    return e.Actions.Count > 0 ? e : null;
+                }
+                default:
+                    return null; // the Web App runs on the glasses by itself
+            }
+        }
+
+        Dictionary<string, Action> MetaAutopilot.IScreen.AutopilotClicks()
+        {
+            if (strategy != Glasses3DStrategy.LiveFrames && strategy != Glasses3DStrategy.BakedFrames) return null;
+            var image = FrameSlotImage();
+            return MetaAutopilot.ClicksOf(LayoutBuilder != null ? LayoutBuilder(image) : BuildLayout(image));
+        }
+
+        /// <summary>The app is back: continue from the action the bridge left on the glasses.</summary>
+        void MetaAutopilot.IScreen.RestoreAfterAutopilot(string action, bool resend)
+        {
+            m_InFlight.Clear(); // confirmations of frames sent before the pause never arrive
+            if (!string.IsNullOrEmpty(action) && action != CurrentAction)
+            {
+                CurrentAction = action;
+                m_ActionStart = Time.unscaledTime;
+                m_ReturnToIdleAt = 0f;
+                m_LastBakedFrame = -1;
+                PlayLocal(action);
+            }
+            if (resend && strategy != Glasses3DStrategy.WebApp) Show();
         }
 
         // ───────────────────────── Events ─────────────────────────

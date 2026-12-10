@@ -48,6 +48,25 @@ namespace MetaDisplay
         public bool startSpeech;
         public bool startVoiceInvocations;
 
+        // ── Background ──
+        [Tooltip("Keeps the connection (and what the glasses show) when the phone screen turns off or the app goes to the background: a foreground service with a notification while connected.")]
+        public bool keepAliveInBackground;
+        public string keepAliveTitle = MetaKeepAlive.DefaultTitle;
+        public string keepAliveText = MetaKeepAlive.DefaultText;
+        [Tooltip("Notification button that disconnects. Empty = no button.")]
+        public string keepAliveDisconnectLabel = MetaKeepAlive.DefaultDisconnectLabel;
+        [Tooltip("Keeps the phone CPU awake while the screen is off (recommended; costs some battery).")]
+        public bool keepAliveWakeLock = true;
+        [Tooltip("While Unity is paused, the bridge drives the glasses on its own: Navigate To, video screens, 3D action buttons, baked frames and clips.")]
+        public bool autopilot;
+        [Tooltip("Taps that need C# (onClick listeners, code) while the app is in the background.")]
+        public MetaAutopilot.PendingClickPolicy autopilotPendingClicks = MetaAutopilot.PendingClickPolicy.Discard;
+        [Tooltip("Shown on the glasses when a tap needs the app. Empty = no message.")]
+        public string autopilotNotice = MetaAutopilot.DefaultNotice;
+        public string autopilotNoticeBack = MetaAutopilot.DefaultNoticeBack;
+        [Tooltip("Looping animations rest after this many seconds without taps (the display sleeps after ~25 s). 0 = never.")]
+        [Min(0)] public float autopilotIdleLoopSeconds = 30f;
+
         // ── Phone ──
         [Tooltip("Panel on the phone screen with status and buttons (register, connect, screens, camera, sensors...).")]
         public bool showPhoneDebugPanel = true;
@@ -109,6 +128,7 @@ namespace MetaDisplay
             if (Instance != this) return;
             MetaEditorSimulation.Enabled = simulateInEditor;
             if (showPhoneDebugPanel && GetComponent<MetaPhoneDebugPanel>() == null) gameObject.AddComponent<MetaPhoneDebugPanel>();
+            ApplyBackgroundSettings();
             if (initializeOnStart) MetaWearables.Initialize();
             // Scene loaded while already connected: show this scene's initial screen right away.
             if (MetaGlassesDisplay.IsReady) OnDisplay(DisplayState.Started);
@@ -130,6 +150,22 @@ namespace MetaDisplay
         {
             m_ConnectRequested = false;
             MetaWearables.StopSession();
+        }
+
+        /// <summary>Applies the Background settings (call it after changing them at runtime).</summary>
+        public void ApplyBackgroundSettings()
+        {
+            if (keepAliveInBackground)
+                MetaKeepAlive.Enable(keepAliveTitle, keepAliveText, keepAliveDisconnectLabel, keepAliveWakeLock);
+            else if (MetaKeepAlive.Enabled) MetaKeepAlive.Disable();
+
+            if (autopilot)
+            {
+                if (!keepAliveInBackground)
+                    Debug.LogWarning("[MetaDisplay] Autopilot without Keep alive: Android may freeze the app in the background and the glasses stop responding.", this);
+                MetaAutopilot.Enable(autopilotPendingClicks, autopilotNotice, autopilotNoticeBack, autopilotIdleLoopSeconds);
+            }
+            else if (MetaAutopilot.Enabled) MetaAutopilot.Disable();
         }
 
         public void Register() => MetaWearables.StartRegistration();

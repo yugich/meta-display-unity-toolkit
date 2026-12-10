@@ -9,7 +9,7 @@ namespace MetaDisplay.Editor
     [CustomEditor(typeof(MetaDisplayManager))]
     public class MetaDisplayManagerEditor : UnityEditor.Editor
     {
-        static bool s_Connection = true, s_Glasses = true, s_Capabilities, s_Testing, s_Events;
+        static bool s_Connection = true, s_Glasses = true, s_Background = true, s_Capabilities, s_Testing, s_Events;
 #if METADISPLAY_UGUI
         static bool s_UiMap = true;
 #endif
@@ -58,6 +58,9 @@ namespace MetaDisplay.Editor
             s_UiMap = Section(s_UiMap, "UI map: what goes to the phone and what goes to the glasses");
             if (s_UiMap) DrawUiMap();
 #endif
+
+            s_Background = Section(s_Background, "Phone screen off / app in the background");
+            if (s_Background) DrawBackground(manager);
 
             s_Capabilities = Section(s_Capabilities, "Capabilities started on connect");
             if (s_Capabilities)
@@ -124,6 +127,39 @@ namespace MetaDisplay.Editor
             if (Application.isPlaying) Repaint();
         }
 
+        void DrawBackground(MetaDisplayManager manager)
+        {
+            Field("keepAliveInBackground", "Keep alive (stay connected)");
+            if (manager.keepAliveInBackground)
+            {
+                EditorGUI.indentLevel++;
+                Field("keepAliveTitle", "Notification title");
+                Field("keepAliveText", "Notification text");
+                Field("keepAliveDisconnectLabel", "Disconnect button");
+                Field("keepAliveWakeLock", "Keep the CPU awake");
+                EditorGUI.indentLevel--;
+                if (!MetaDisplaySettings.Load().includeKeepAliveService)
+                    EditorGUILayout.HelpBox("The keep-alive service is off in Project Setup: the build will not declare it.", MessageType.Warning);
+            }
+            Field("autopilot", "Autopilot (glasses keep working)");
+            if (manager.autopilot)
+            {
+                EditorGUI.indentLevel++;
+                Field("autopilotPendingClicks", "Taps that need the app");
+                Field("autopilotNotice", "Notice on the glasses");
+                Field("autopilotNoticeBack", "Notice button");
+                Field("autopilotIdleLoopSeconds", "Rest animations after (s)");
+                EditorGUI.indentLevel--;
+                if (!manager.keepAliveInBackground)
+                    EditorGUILayout.HelpBox("Turn on Keep alive too: without it Android may freeze the app in the background.", MessageType.Warning);
+            }
+            EditorGUILayout.HelpBox(
+                "Unity pauses in the background. Keep alive holds the connection (notification while connected). " +
+                "The autopilot then runs on its own: Navigate To, video screens, 3D buttons with an action, baked frames and clips. " +
+                "onClick listeners and code wait for the app. Test it in Play Mode: MetaEditorSimulation.SimulateBackground().",
+                MessageType.None);
+        }
+
         static bool Section(bool open, string title)
         {
             EditorGUILayout.Space(4);
@@ -140,6 +176,13 @@ namespace MetaDisplay.Editor
                 EditorGUILayout.LabelField("Registration", MetaWearables.Registration.ToString());
                 EditorGUILayout.LabelField("Session", MetaWearables.Session.ToString());
                 EditorGUILayout.LabelField("Display", MetaGlassesDisplay.State.ToString());
+                EditorGUILayout.LabelField("Keep alive", MetaKeepAlive.Enabled ? (MetaKeepAlive.IsRunning ? "Running" : "On (waiting for a session)") : "Off");
+                EditorGUILayout.LabelField("Autopilot", MetaAutopilot.Enabled ? "On · screen " + (MetaAutopilot.CurrentScreen ?? "-") : "Off");
+                using (new EditorGUILayout.HorizontalScope())
+                {
+                    if (!MetaWearables.IsNative && !MetaEditorSimulation.IsInBackground && GUILayout.Button("Simulate background")) MetaEditorSimulation.SimulateBackground();
+                    if (MetaEditorSimulation.IsInBackground && GUILayout.Button("Back to the app")) MetaEditorSimulation.SimulateForeground();
+                }
 #if METADISPLAY_UGUI
                 EditorGUILayout.LabelField("Current screen", GlassesScreen.Current != null ? GlassesScreen.Current.name : "-");
 #endif

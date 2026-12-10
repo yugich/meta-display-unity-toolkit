@@ -108,7 +108,11 @@ namespace MetaDisplay
                     node.PaddingEnd = fb.paddingEnd;
                 }
                 else node.Padding = fb.padding;
-                if (fb.clickable) node.OnClick = fb.InvokeClick;
+                if (fb.clickable)
+                {
+                    node.OnClick = fb.InvokeClick;
+                    if (fb.navigateTo != null) node.BackgroundAction = MetaAutopilot.ScreenPrefix + fb.navigateTo.Key;
+                }
                 fb.ApplyFlexChild(node);
             }
             else if (AutoMapStandardUI)
@@ -215,6 +219,8 @@ namespace MetaDisplay
                 if (gButton.showIcon) node.Icon = gButton.icon;
                 node.Primary = gButton.primary;
                 node.OnClick = gButton.Click;
+                // In the background the bridge navigates on its own (the onClick listeners wait for the app).
+                if (gButton.navigateTo != null) node.BackgroundAction = MetaAutopilot.ScreenPrefix + gButton.navigateTo.Key;
                 gButton.ApplyFlexChild(node);
             }
             else if (uiButton != null)

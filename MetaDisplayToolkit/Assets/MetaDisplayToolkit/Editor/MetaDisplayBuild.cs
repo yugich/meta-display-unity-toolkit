@@ -32,6 +32,9 @@ namespace MetaDisplay.Editor
         public bool includeSpeech = true;
         [Tooltip("Simulated glasses. Uncheck for production builds to get a smaller APK.")]
         public bool includeMockDevice = true;
+        [Tooltip("Declares the keep-alive foreground service (connectedDevice) and its permissions, used by MetaKeepAlive. " +
+                 "Google Play asks apps that declare foreground services to explain them in the Play Console.")]
+        public bool includeKeepAliveService = true;
         [Tooltip("Injects dependencies and manifest entries automatically into the Android build.")]
         public bool injectBuildConfig = true;
 
@@ -214,6 +217,7 @@ namespace MetaDisplay.Editor
                 SetMetaData(doc, app, "com.meta.wearable.mwdat.APPLICATION_ID", settings.applicationId);
                 SetMetaData(doc, app, "com.meta.wearable.mwdat.CLIENT_TOKEN", settings.clientToken);
                 if (settings.analyticsOptOut) SetMetaData(doc, app, "com.meta.wearable.mwdat.ANALYTICS_OPT_OUT", "true");
+                if (settings.includeKeepAliveService) AddKeepAliveService(doc, manifest, app);
             }
 
             var activity = FindMainActivity(app);
@@ -239,6 +243,28 @@ namespace MetaDisplay.Editor
             }
             Save(doc, path);
             return true;
+        }
+
+        /// <summary>
+        /// MetaKeepAlive: foreground service of type connectedDevice (Android 14+ requires the type, its permission and a
+        /// granted BLUETOOTH_CONNECT, which the toolkit already asks for), wake lock and notification permissions.
+        /// </summary>
+        static void AddKeepAliveService(XmlDocument doc, XmlElement manifest, XmlElement app)
+        {
+            foreach (var perm in new[]
+                     {
+                         "android.permission.FOREGROUND_SERVICE", "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
+                         "android.permission.WAKE_LOCK", "android.permission.POST_NOTIFICATIONS",
+                     })
+                if (!HasNamed(manifest, "uses-permission", perm))
+                    manifest.InsertBefore(Named(doc, "uses-permission", perm), app);
+
+            const string service = "com.metadisplay.bridge.MDKeepAliveService";
+            if (HasNamed(app, "service", service)) return;
+            var e = Named(doc, "service", service);
+            SetAndroid(e, "exported", "false");
+            SetAndroid(e, "foregroundServiceType", "connectedDevice");
+            app.AppendChild(e);
         }
 
         /// <summary>Saves as UTF-8 without BOM.</summary>

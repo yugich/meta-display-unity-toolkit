@@ -12,7 +12,7 @@ namespace MetaDisplay
     [DisallowMultipleComponent]
     [RequireComponent(typeof(RectTransform))]
     [AddComponentMenu("Meta Display/Glasses Screen")]
-    public class GlassesScreen : MonoBehaviour
+    public class GlassesScreen : MonoBehaviour, MetaAutopilot.IScreen
     {
         public enum PhoneVisibility
         {
@@ -53,6 +53,9 @@ namespace MetaDisplay
 
         public bool IsShowing => Current == this;
 
+        /// <summary>Key of this screen: <see cref="screenId"/>, or the object name when it is empty.</summary>
+        public string Key => string.IsNullOrEmpty(screenId) ? name : screenId;
+
         CanvasGroup m_Group;
         string m_LastJson;
         float m_NextCheck;
@@ -70,10 +73,15 @@ namespace MetaDisplay
         void OnEnable()
         {
             if (!s_All.Contains(this)) s_All.Add(this);
+            MetaAutopilot.Register(this);
             ApplyPhoneVisibility();
         }
 
-        void OnDisable() => s_All.Remove(this);
+        void OnDisable()
+        {
+            s_All.Remove(this);
+            MetaAutopilot.Unregister(this);
+        }
 
         void OnDestroy()
         {
@@ -92,18 +100,21 @@ namespace MetaDisplay
         {
             var previous = Current;
             Current = this;
-            if (content == ContentKind.Video)
+            using (MetaAutopilot.Showing(Key))
             {
-                MetaGlassesDisplay.VideoStateChanged -= OnVideoState;
-                MetaGlassesDisplay.VideoStateChanged += OnVideoState;
-                MetaGlassesDisplay.PlayVideo(videoUrl);
-                m_LastJson = null;
-            }
-            else
-            {
-                var node = BuildNode();
-                m_LastJson = GlassesJson.Serialize(node, new GlassesSendContext { DryRun = true });
-                MetaGlassesDisplay.Show(node);
+                if (content == ContentKind.Video)
+                {
+                    MetaGlassesDisplay.VideoStateChanged -= OnVideoState;
+                    MetaGlassesDisplay.VideoStateChanged += OnVideoState;
+                    MetaGlassesDisplay.PlayVideo(videoUrl);
+                    m_LastJson = null;
+                }
+                else
+                {
+                    var node = BuildNode();
+                    m_LastJson = GlassesJson.Serialize(node, new GlassesSendContext { DryRun = true });
+                    MetaGlassesDisplay.Show(node);
+                }
             }
             m_NextCheck = Time.unscaledTime + autoRefreshInterval;
             // Re-apply on every screen: before the first Show, the first screen may be visible as the default mirror.
@@ -178,6 +189,33 @@ namespace MetaDisplay
                 rt.anchorMax = m_OriginalAnchorMax;
                 rt.anchoredPosition = m_OriginalPos;
             }
+        }
+
+        // ───────────── background (MetaAutopilot) ─────────────
+
+        string MetaAutopilot.IScreen.AutopilotKey => Key;
+
+        MetaAutopilot.Export MetaAutopilot.IScreen.ExportAutopilot(bool dryRun)
+        {
+            if (content == ContentKind.Video)
+            {
+                if (string.IsNullOrEmpty(videoUrl)) return null;
+                return new MetaAutopilot.Export
+                {
+                    Kind = "video",
+                    Url = videoUrl,
+                    Next = nextScreenWhenVideoEnds != null ? nextScreenWhenVideoEnds.Key : null,
+                };
+            }
+            return MetaAutopilot.ExportLayout(BuildNode(), dryRun);
+        }
+
+        System.Collections.Generic.Dictionary<string, System.Action> MetaAutopilot.IScreen.AutopilotClicks() =>
+            content == ContentKind.Layout ? MetaAutopilot.ClicksOf(BuildNode()) : null;
+
+        void MetaAutopilot.IScreen.RestoreAfterAutopilot(string action, bool resend)
+        {
+            if (resend) Show();
         }
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]

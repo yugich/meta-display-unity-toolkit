@@ -2,6 +2,7 @@ package com.metadisplay.bridge
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.util.Log
 import com.metadisplay.bridge.Bridge.emit
 import com.metadisplay.bridge.Bridge.json
 import com.meta.wearable.dat.core.session.DeviceSession
@@ -48,6 +49,9 @@ object MDDisplay : SessionCapability {
   private var player: VideoPlayer? = null
   private val videoJobs = mutableListOf<Job>()
 
+  /** Last layout sent by Unity (the autopilot re-sends it when it does not know the current screen). */
+  private var lastLayout: JSONObject? = null
+
   /** Images sent by Unity (PNG/JPG), already decoded, by key. */
   private val images = ConcurrentHashMap<String, Deferred<Bitmap?>>()
 
@@ -91,7 +95,10 @@ object MDDisplay : SessionCapability {
               display = d
               stateJob =
                   Bridge.scope.launch {
-                    d.state.collect { st -> emit("display.state", json("state" to st.name)) }
+                    d.state.collect { st ->
+                      emit("display.state", json("state" to st.name))
+                      MDAutopilot.onDisplayState(st)
+                    }
                   }
             },
             onFailure = { e, _ ->
@@ -136,23 +143,38 @@ object MDDisplay : SessionCapability {
                 emit("display.sendFailed", json("requestId" to requestId, "error" to "INVALID_JSON", "message" to it.message))
                 return@launch
               }
-      // Wait for the referenced images to finish decoding
-      val bitmaps = HashMap<String, Bitmap>()
-      collectImageKeys(root).forEach { key -> images[key]?.await()?.let { bitmaps[key] = it } }
-      closeVideo()
-      val result =
-          runCatching { d.sendContent { LayoutBuilder.buildRoot(this, root, bitmaps) } }
-              .getOrElse {
-                emit("display.sendFailed", json("requestId" to requestId, "error" to "BUILD_FAILED", "message" to it.message))
-                return@launch
-              }
-      result.fold(
-          onSuccess = { emit("display.sent", json("requestId" to requestId)) },
-          onFailure = { e, _ ->
-            emit("display.sendFailed", json("requestId" to requestId, "error" to e.name, "message" to e.description))
-          },
-      )
+      lastLayout = root
+      val failure = send(d, root)
+      if (failure == null) emit("display.sent", json("requestId" to requestId))
+      else emit("display.sendFailed", json("requestId" to requestId, "error" to failure.first, "message" to failure.second))
     }
+  }
+
+  /** Builds and sends a layout. Returns null on success, or (error, message). */
+  private suspend fun send(d: Display, root: JSONObject): Pair<String, String?>? {
+    // Wait for the referenced images to finish decoding
+    val bitmaps = HashMap<String, Bitmap>()
+    collectImageKeys(root).forEach { key -> images[key]?.await()?.let { bitmaps[key] = it } }
+    closeVideo()
+    val result =
+        runCatching { d.sendContent { LayoutBuilder.buildRoot(this, root, bitmaps) } }
+            .getOrElse {
+              return "BUILD_FAILED" to it.message
+            }
+    return result.fold(onSuccess = { null }, onFailure = { e, _ -> e.name to e.description })
+  }
+
+  /** Autopilot: sends a layout without events for Unity. */
+  internal suspend fun sendInternal(root: JSONObject): Boolean {
+    val d = display?.takeIf { it.state.value == DisplayState.STARTED } ?: return false
+    val failure = send(d, root) ?: return true
+    Log.w(Bridge.TAG, "[autopilot] Send failed: ${failure.first} ${failure.second}")
+    return false
+  }
+
+  /** Autopilot: re-sends Unity's last layout. */
+  internal suspend fun resendLast() {
+    lastLayout?.let { sendInternal(it) }
   }
 
   @JvmStatic
@@ -218,25 +240,46 @@ object MDDisplay : SessionCapability {
   fun playVideo(url: String, requestId: Int) {
     Bridge.scope.launch {
       val d = readyDisplay(requestId) ?: return@launch
-      closeVideo()
-      val p = VideoPlayer(VideoSource.Url(url), VideoCodec.MP4)
-      player = p
-      videoJobs += Bridge.scope.launch { p.state.collect { st -> emit("video.state", json("state" to st.name)) } }
-      videoJobs +=
-          Bridge.scope.launch {
-            p.error.collect { e -> if (e != null) emit("video.error", json("error" to e.name, "message" to e.description)) }
-          }
-      d.sendContent { video(player = p) }
-          .fold(
-              onSuccess = {
-                emit("display.sent", json("requestId" to requestId))
-                p.play()
-              },
-              onFailure = { e, _ ->
-                emit("display.sendFailed", json("requestId" to requestId, "error" to e.name, "message" to e.description))
-              },
-          )
+      startVideo(d, url, requestId)
     }
+  }
+
+  /** Autopilot: plays a video without events for Unity. */
+  internal suspend fun playVideoInternal(url: String) {
+    val d = display?.takeIf { it.state.value == DisplayState.STARTED } ?: return
+    startVideo(d, url, null)
+  }
+
+  /** [requestId] null = autopilot (no display.sent/sendFailed). */
+  private suspend fun startVideo(d: Display, url: String, requestId: Int?) {
+    closeVideo()
+    val p = VideoPlayer(VideoSource.Url(url), VideoCodec.MP4)
+    player = p
+    videoJobs +=
+        Bridge.scope.launch {
+          p.state.collect { st ->
+            emit("video.state", json("state" to st.name))
+            MDAutopilot.onVideoState(st.name)
+          }
+        }
+    videoJobs +=
+        Bridge.scope.launch {
+          p.error.collect { e -> if (e != null) emit("video.error", json("error" to e.name, "message" to e.description)) }
+        }
+    d.sendContent { video(player = p) }
+        .fold(
+            onSuccess = {
+              if (requestId != null) emit("display.sent", json("requestId" to requestId))
+              p.play()
+            },
+            onFailure = { e, _ ->
+              if (requestId != null) {
+                emit("display.sendFailed", json("requestId" to requestId, "error" to e.name, "message" to e.description))
+              } else {
+                Log.w(Bridge.TAG, "[autopilot] Video failed: ${e.name} ${e.description}")
+              }
+            },
+        )
   }
 
   @JvmStatic
@@ -377,7 +420,7 @@ internal object LayoutBuilder {
   private fun clickHandler(n: JSONObject): (() -> Unit)? {
     val id = n.optString("clickId")
     if (id.isEmpty()) return null
-    return { emit("display.click", json("id" to id)) }
+    return { if (!MDAutopilot.onClick(id)) emit("display.click", json("id" to id)) }
   }
 
   private fun optIntOrNull(n: JSONObject, key: String): Int? =

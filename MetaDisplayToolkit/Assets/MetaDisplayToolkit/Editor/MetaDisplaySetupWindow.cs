@@ -177,6 +177,8 @@ namespace MetaDisplay.Editor
             settings.includeMotion = EditorGUILayout.Toggle("Motion (IMU)", settings.includeMotion);
             settings.includeSpeech = EditorGUILayout.Toggle("Speech", settings.includeSpeech);
             settings.includeMockDevice = EditorGUILayout.Toggle(new GUIContent("Mock Device (simulated glasses)", "Uncheck for production"), settings.includeMockDevice);
+            settings.includeKeepAliveService = EditorGUILayout.Toggle(new GUIContent("Keep-alive service",
+                "Foreground service that keeps the glasses connected in the background (MetaKeepAlive). Google Play asks you to declare foreground services in the Play Console."), settings.includeKeepAliveService);
             settings.injectBuildConfig = EditorGUILayout.Toggle(new GUIContent("Configure Gradle/manifest automatically"), settings.injectBuildConfig);
             if (EditorGUI.EndChangeCheck()) settings.Save();
 

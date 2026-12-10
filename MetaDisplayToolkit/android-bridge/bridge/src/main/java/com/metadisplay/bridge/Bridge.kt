@@ -55,6 +55,7 @@ internal object Bridge {
 
   fun emit(type: String, payload: JSONObject = JSONObject()) {
     val l = listener ?: return
+    if (MDAutopilot.suppresses(type)) return
     try {
       l.onEvent(type, payload.toString())
     } catch (t: Throwable) {

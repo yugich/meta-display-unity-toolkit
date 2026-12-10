@@ -20,7 +20,7 @@ import org.json.JSONObject
 /** Meta AI registration, devices, permissions and update screens. */
 object MDCore {
   const val SDK_VERSION = "1.0.1"
-  const val BRIDGE_VERSION = "1.0.0"
+  const val BRIDGE_VERSION = "1.1.0"
 
   private var initialized = false
   private val metadataJobs = mutableMapOf<DeviceIdentifier, Job>()
@@ -32,6 +32,7 @@ object MDCore {
     Bridge.activity = activity
     Bridge.scope.launch {
       Bridge.appContext = activity.applicationContext
+      MDAutopilot.install(activity)
       if (!initialized) {
         // If MockDeviceKit already initialized the SDK, this returns ALREADY_INITIALIZED (harmless).
         Wearables.initialize(Bridge.appContext)
@@ -237,6 +238,7 @@ internal object MDSession {
         Bridge.scope.launch {
           s.state.collect { state ->
             emit("session.state", json("state" to state.name))
+            MDKeepAlive.onSessionState(state)
             when (state) {
               DeviceSessionState.STARTED -> capabilities.forEach { it.onSessionStarted(s) }
               DeviceSessionState.STOPPED -> clear() // terminal
@@ -258,6 +260,7 @@ internal object MDSession {
   }
 
   private fun clear() {
+    MDAutopilot.onSessionStopped()
     capabilities.forEach { it.onSessionStopped() }
     jobs.forEach { it.cancel() }
     jobs.clear()

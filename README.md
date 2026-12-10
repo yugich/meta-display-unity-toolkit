@@ -32,6 +32,8 @@ Architecture details, how to rebuild the bridge and what was validated: [MetaDis
 - Choose what appears **on the phone** and what appears **on the glasses** (mirror, thumbnail or glasses only)
 - **3D objects and avatars** on the glasses in four ways: live frames, baked frames, MP4 clips or a Three.js Web App
   rendered on the glasses and driven from Unity, with the same API and live metrics to compare them
+- Keeps working with the **phone screen off or the app in the background**: a foreground service holds the connection,
+  and an autopilot in the Android bridge drives the glasses (navigation, videos, 3D actions) while Unity is paused
 - Camera (video → `RenderTexture`, photos, audio), IMU of the glasses and the Neural Band, inputs, speech and "Hey Meta"
 - Simulated glasses (MockDeviceKit) and Editor simulation
 - Gradle and manifest configured automatically at build time

@@ -353,6 +353,10 @@ namespace MetaDisplay.Editor
             back2.GetComponent<GlassesButton>().navigateTo = home;
 
             manager.initialScreen = home;
+            // Phone screen off: the connection stays and the glasses keep navigating; "+1" taps run when the app returns.
+            manager.keepAliveInBackground = true;
+            manager.autopilot = true;
+            manager.autopilotPendingClicks = MetaAutopilot.PendingClickPolicy.RunAll;
 
             // Phone-only UI
             var phone = new GameObject("Phone (Canvas)", typeof(RectTransform), typeof(Canvas), typeof(CanvasScaler), typeof(GraphicRaycaster));

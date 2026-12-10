@@ -182,12 +182,14 @@ namespace MetaDisplay
     internal class MetaPayload
     {
         public string state, error, code, message, source, details, permission, status, id, model, url, adb;
-        public string text, locale, kind, direction, button, pressType, action, type, sdkVersion, bridgeVersion;
-        public int requestId, port, bytes;
-        public bool isFinal, enabled, delivered, highQuality, devMode;
+        public string text, locale, kind, direction, button, pressType, action, type, sdkVersion, bridgeVersion, screen;
+        public int requestId, port, bytes, handled;
+        public bool isFinal, enabled, delivered, highQuality, devMode, changed;
         public float confidence, fraction, x, y, dx, dy;
+        public double seconds;
         public long timestampMs;
         public string[] ids, modules;
+        public AutopilotClick[] pending;
     }
 
     /// <summary>Routes each bridge event to the class responsible for it.</summary>
@@ -229,6 +231,12 @@ namespace MetaDisplay
                     break;
                 case "mock":
                     MetaMockDevice.Handle(type, p);
+                    break;
+                case "keepalive":
+                    MetaKeepAlive.Handle(type, p);
+                    break;
+                case "autopilot":
+                    MetaAutopilot.Handle(type, p);
                     break;
                 default:
                     MetaWearables.Handle(type, p, json);

@@ -44,6 +44,8 @@ namespace MetaDisplay
             MetaCamera.StateChanged += OnCameraState;
             MetaCamera.Info += OnCameraInfo;
             MetaWearables.PermissionChanged += OnPermission;
+            MetaKeepAlive.RunningChanged += OnKeepAlive;
+            MetaAutopilot.Released += OnAutopilot;
         }
 
         void OnDisable()
@@ -58,8 +60,12 @@ namespace MetaDisplay
             MetaCamera.StateChanged -= OnCameraState;
             MetaCamera.Info -= OnCameraInfo;
             MetaWearables.PermissionChanged -= OnPermission;
+            MetaKeepAlive.RunningChanged -= OnKeepAlive;
+            MetaAutopilot.Released -= OnAutopilot;
         }
 
+        void OnKeepAlive(bool running) => Log("Keep alive: " + (running ? "running" : "stopped"));
+        void OnAutopilot(MetaAutopilotReport report) => Log(report.ToString());
         void OnCameraState(CameraStreamState s) => Log("Camera: " + s);
         void OnCameraInfo(string message) => Log("Camera: " + message);
         void OnPermission(MetaPermission p, PermissionResult r) => Log($"Permission {p}: {r}");
@@ -133,7 +139,10 @@ namespace MetaDisplay
             var dev = MetaWearables.SessionDevice;
             return $"SDK {MetaWearables.SdkVersion} {(MetaWearables.IsNative ? "" : "(Editor)")} {(MetaWearables.IsDevMode ? "· Dev Mode" : "")}\n" +
                    $"Registration: <b>{MetaWearables.Registration}</b> · Session: <b>{MetaWearables.Session}</b> · Display: <b>{MetaGlassesDisplay.State}</b>" +
-                   (dev != null ? $"\n{dev.name} · battery {dev.battery}% · {dev.thermal}" : "");
+                   (dev != null ? $"\n{dev.name} · battery {dev.battery}% · {dev.thermal}" : "") +
+                   (MetaKeepAlive.Enabled || MetaAutopilot.Enabled
+                       ? $"\nBackground: keep alive {(MetaKeepAlive.IsRunning ? "<b>running</b>" : MetaKeepAlive.Enabled ? "on" : "off")} · autopilot {(MetaAutopilot.Enabled ? "on" : "off")}"
+                       : "");
         }
 
         bool Btn(string label) => GUILayout.Button(label, m_Button);

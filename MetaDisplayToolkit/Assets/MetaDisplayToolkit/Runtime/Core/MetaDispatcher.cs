@@ -15,12 +15,25 @@ namespace MetaDisplay
     {
         static readonly ConcurrentQueue<KeyValuePair<string, string>> s_Queue = new ConcurrentQueue<KeyValuePair<string, string>>();
         static MetaDispatcher s_Instance;
+        static volatile bool s_Paused;
+
+        /// <summary>While Unity is paused (background), only state events are queued past this many.</summary>
+        const int MaxQueuedWhilePaused = 1000;
 
         /// <summary>Called every frame (main thread), after the events.</summary>
         internal static event Action Tick;
 
-        internal static void Enqueue(string type, string payload) =>
+        internal static void Enqueue(string type, string payload)
+        {
+            // With the keep-alive, the app can stay in the background for hours while the bridge keeps talking:
+            // do not let transient events (speech, inputs...) pile up until the app returns.
+            if (s_Paused && s_Queue.Count > MaxQueuedWhilePaused && !IsStateEvent(type)) return;
             s_Queue.Enqueue(new KeyValuePair<string, string>(type, payload));
+        }
+
+        static bool IsStateEvent(string type) =>
+            type.EndsWith(".state", StringComparison.Ordinal) || type.StartsWith("autopilot.", StringComparison.Ordinal) ||
+            type == "registration" || type == "devices" || type == "device.removed" || type == "error" || type == "session.error";
 
         internal static void EnsureExists()
         {
@@ -47,6 +60,7 @@ namespace MetaDisplay
             try
             {
                 Tick?.Invoke();
+                MetaAutopilot.Tick();
             }
             catch (Exception ex)
             {
@@ -57,6 +71,19 @@ namespace MetaDisplay
         void OnApplicationFocus(bool focus)
         {
             if (focus && MetaWearables.IsInitialized) MetaVoiceInvocations.CheckLaunchIntent();
+        }
+
+        void OnApplicationPause(bool paused)
+        {
+            s_Paused = paused;
+            try
+            {
+                MetaAutopilot.OnApplicationPause(paused);
+            }
+            catch (Exception ex)
+            {
+                Debug.LogException(ex);
+            }
         }
 
         void OnDestroy()

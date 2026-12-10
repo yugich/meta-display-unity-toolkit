@@ -39,6 +39,13 @@ Glasses UI: GlassesNode → JSON → LayoutBuilder.kt → mwdat-display DSL (fle
                      one frame in flight, next one after "display.sent" (backpressure + metrics)
   Video clips:       MP4 per action (Editor MediaEncoder + fast start) → HTTPS → VideoPlayer on the glasses
   Web App:           Three.js page on the glasses ◄── WebSocket relay (room) ──► GlassesWebAppLink (ClientWebSocket)
+
+Phone screen off / app in the background (Unity paused):
+  MDKeepAlive:  foreground service (connectedDevice) + notification + optional partial wake lock while a session is on
+  MDAutopilot:  C# exports a package of screens (MetaAutopilot: layouts, click → "screen:<key>" / "play:<action>",
+                video screens, baked frames uploaded once as JPEG, clip URLs) → when no Activity of the app is resumed,
+                Kotlin intercepts the glasses taps and drives the display alone → on resume it reports the screen, the
+                action and the taps that need C# ("autopilot.released"), and Unity takes the glasses back
 ```
 
 The SDK turns every bitmap into a base64 `data:` URI inside the layout (JPEG 85, or PNG when the bitmap has
@@ -64,3 +71,8 @@ the quality.
 | 3D: exported Web App rendered in headless Chrome (robot, caption and commands from the relay) | ✅ |
 | 3D live frames (Unity render → JPEG) on real glasses | ✅ works, at a low frame rate |
 | 3D on real glasses: baked frames, video clips, Web App | ⏳ not tested on the glasses yet |
+| Background: bridge 1.1.0 (`MDKeepAlive` foreground service, `MDAutopilot`) compiled against `mwdat-*:1.0.1` | ✅ |
+| Background: APK manifest has `MDKeepAliveService` (`connectedDevice`) and the `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_CONNECTED_DEVICE`, `WAKE_LOCK`, `POST_NOTIFICATIONS` permissions | ✅ |
+| Background in simulation (Unity 6000.6.4f1 and 6000.3.19f1): keep-alive follows the session; the autopilot navigates, keeps the taps that need C# (run all / run last / discard), Unity continues on the same screen; taps wait in the queue without the autopilot; avatar baked for the background, "Wave" played by the bridge, live frames resume | ✅ PlayMode tests |
+| Background on real glasses (Samsung SM-S948B, app minimized): keep-alive service (Samsung's app freezer skips the app), autopilot takes over, navigation on the glasses, notice for taps that need the app | ✅ |
+| Background on real glasses: long periods with the screen off, kept taps run on return, avatar baked frames | ⏳ not tested on the glasses yet |

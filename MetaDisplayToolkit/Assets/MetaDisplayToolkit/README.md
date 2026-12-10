@@ -10,6 +10,7 @@ Toolkit for building Unity (Android) apps that use the **Meta Ray-Ban Display** 
 | **Display**: screens, clicks, images, icons, video | `MetaGlassesDisplay`, `Glasses`, `GlassesScreen` | 600×600 |
 | **Glasses UI drawn on the Canvas** | `GlassesScreen` + `Glasses*` components | automatic conversion |
 | **3D objects and avatars on the glasses** | `Glasses3DView`, `Glasses3DInteraction`, `GlassesWebAppLink` | 4 strategies, see section 5 |
+| **Phone screen off / app in the background** | `MetaKeepAlive`, `MetaAutopilot` | see section 6 |
 | Camera (video → `RenderTexture`, photos, audio) | `MetaCamera` | audio and HQ photo are experimental |
 | IMU of the glasses and the Neural Band | `MetaMotion` | experimental |
 | Inputs (navigation, select, back, capture, drag) | `MetaInputs` | experimental |
@@ -170,7 +171,72 @@ restart when the clip ends, with a short gap. MP4 recording needs the Windows or
    `GlassesWebAppLink`. `Play`, `Say`, `Rotate` and `Look` then reach the page, and actions chosen on the glasses come
    back to Unity (`onAction`). The relay forwards anything in a room: use an unguessable room name.
 
-## 6. Testing without the glasses
+## 6. Phone screen off and app in the background
+
+On Android, Unity stops running when the phone screen turns off or another app comes to the front. Two options in the
+**`MetaDisplayManager`** Inspector (section *Phone screen off / app in the background*) keep the glasses working:
+
+| Option | What it does | C# |
+|---|---|---|
+| **Keep alive (stay connected)** | While a session is on, a foreground service (type `connectedDevice`) keeps the app process and the connection to the glasses alive. It shows a notification with a **Disconnect** button. *Keep the CPU awake* adds a partial wake lock. | `MetaKeepAlive` |
+| **Autopilot (glasses keep working)** | While Unity is paused, the Kotlin bridge drives the glasses on its own with a copy of the screens that Unity exported. | `MetaAutopilot` |
+
+With **Keep alive only**, the session stays open and the glasses keep showing the last screen. Taps wait in a queue and
+Unity runs them when the app returns.
+
+With the **autopilot** too, the bridge takes over 0.6 s after the app leaves the screen. It handles what was set up in
+the Inspector, without C#:
+
+- **Navigate To** on a `GlassesButton` or a clickable `GlassesFlexBox`: shows the target screen.
+- **Video screens**: play, then go to *Next screen when the video ends*.
+- **`Glasses3DView` buttons with an action**: play the baked frames (*Live frames* and *Baked frames* strategies) or
+  the MP4 clip of the action (*Video clips*). Live frames need Unity, so with the autopilot on the view bakes every pose
+  once (`bakeForBackground`, on by default). One-shot actions return to idle, and loops rest after *Rest animations
+  after (s)* without taps. The *Web App* strategy runs on the glasses by itself and needs none of this.
+- **Screens built in code**: register them with `MetaAutopilot.RegisterScreen("settings", BuildSettings)`, show them with
+  `MetaAutopilot.ShowScreen("settings")`, and give a button a background action:
+
+```csharp
+var settings = Glasses.Button("Settings", OpenSettings);
+settings.BackgroundAction = MetaAutopilot.ScreenPrefix + "settings"; // "play:wave" plays an action of a 3D view
+```
+
+Some things wait for the app: `onClick` listeners, any other C# code, and live content such as counters, live frames
+and the camera. A tap on such a button shows a notice on the glasses (*Notice on the glasses* and *Notice button*).
+When the app returns, Unity shows the screen and action the bridge left on the glasses. Then *Taps that need the app*
+(`MetaAutopilot.PendingClicks`) decides what happens to the taps that waited: discard them, run the last one, or run
+them all. `MetaAutopilot.Released` reports the time in the background, the taps the bridge handled and the taps that
+waited.
+
+```csharp
+MetaAutopilot.Released += report => Debug.Log(report); // "Autopilot: 312 s in the background, 4 taps handled..."
+```
+
+Screens are exported again when the app goes to the background, so the bridge has their latest content. Images that
+come from a `Texture` are taken from the last time Unity sent them. After changing a screen that is not on the glasses,
+`MetaAutopilot.Sync()` exports it again.
+
+**Build.** *Project Setup → Keep-alive service* (on by default) declares the service and the `FOREGROUND_SERVICE`,
+`FOREGROUND_SERVICE_CONNECTED_DEVICE`, `WAKE_LOCK` and `POST_NOTIFICATIONS` permissions. On Android 13+ the app asks
+for the notification permission when the session starts. Without it the service still runs, but the notification
+is hidden. On **Google Play**, declare the `connectedDevice` foreground service in the Play Console (App content →
+Foreground service permissions).
+
+**Testing in the Editor.** In Play Mode the `MetaDisplayManager` Inspector has *Simulate background* and *Back to the
+app* buttons. In code, use `MetaEditorSimulation.SimulateBackground()`, then `SimulateGlassesTap("c0")`, then
+`SimulateForeground()`.
+
+**Limits.**
+- Android starts the service only while the app is on screen. It starts when the session starts from the app, or
+  when *Keep alive* is turned on with the app open and a session already on.
+- Swiping the app away from the recent apps list ends the session and the service.
+- Some phones (Samsung, Xiaomi...) stop apps in the background to save battery. If the glasses disconnect after a few
+  minutes with the screen off, set the app's battery usage to *Unrestricted*.
+- The wake lock costs battery while connected. Without it (*Keep the CPU awake* off), the phone may sleep between
+  taps and animations played by the bridge may stall.
+- Tap-and-hold on the glasses, or Back on the root screen, still ends the session.
+
+## 7. Testing without the glasses
 
 - **Editor (Play Mode):** automatic simulation of registration → session → display. Click the screen mirror to test the buttons.
   `MetaEditorSimulation.SimulateInput(...)` and `SimulateTranscription(...)` simulate gestures and speech.
@@ -178,7 +244,7 @@ restart when the clip ends, with a short gap. MP4 recording needs the Windows or
   MockDeviceKit draws the **simulated display on top of the app** and lets you inject inputs, speech and "Hey Meta".
   *Preview in the PC's Chrome*: *Preview in the PC's Chrome* button → `adb forward tcp:9000 tcp:9000` → open `http://127.0.0.1:9000/`.
 
-## 7. Hardware/SDK limitations
+## 8. Hardware/SDK limitations
 
 - 600×600 screen. Each send replaces the whole screen (there are no partial updates).
 - Everything goes over Bluetooth: large and many images make sending slow.
@@ -186,8 +252,10 @@ restart when the clip ends, with a short gap. MP4 recording needs the Windows or
 - A two-finger Back on the temple, on the root screen, **ends the session**.
 - Video: MP4 over HTTPS only, up to 400 px per side and 70,000 px total.
 - The Unity 3D scene is **not** mirrored automatically. Section 5 shows the four ways to show a 3D object.
+- Unity pauses when the phone screen turns off or the app leaves the screen. Section 6 explains how to keep the
+  glasses working.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Fix |
 |---|---|
@@ -203,12 +271,14 @@ restart when the clip ends, with a short gap. MP4 recording needs the Windows or
 | `ClassNotFoundException com.metadisplay.bridge` | `MetaDisplayBridge.aar` must have the Android platform enabled. |
 | 3D object invisible or faint on the glasses | Dark colors are transparent: light it from the front, use bright materials, keep the background black. |
 | Live frames are slow | Lower the resolution (200 px) and the JPEG quality (30–50), use *Only when the image changes*, compare *Direct JPEG* and *SDK bitmap*, or move to Video clips or the Web App. |
+| Glasses disconnect when the phone screen turns off | Turn on *Keep alive* on the `MetaDisplayManager` before connecting and check that its notification appears. If it still drops after a few minutes, set the app's battery usage to *Unrestricted*. |
+| Glasses stop reacting with the app in the background | Turn on the *Autopilot*. Buttons that only have `onClick` listeners need the app: add *Navigate To* or a `BackgroundAction`. |
 | Web App shows nothing | Open it in desktop Chrome first (`npx serve` in the folder) and check the console. It must be served over HTTPS, with `.js` files as JavaScript. |
 
 Logs on the PC: `adb logcat -s MetaDisplayUnity Unity DAT:*`
 (Android drops old logs of "chatty" apps; to investigate something that already happened, enlarge the buffer before testing with `adb logcat -G 16M`).
 
-## 9. Structure
+## 10. Structure
 
 ```
 MetaDisplayToolkit/
@@ -218,6 +288,7 @@ MetaDisplayToolkit/
 ├─ Runtime/Canvas        GlassesScreen, Glasses* components, Canvas → glasses converter
 ├─ Runtime/Capabilities  camera, IMU, inputs, speech, voice, MockDevice
 ├─ Runtime/ThreeD        Glasses3DView (4 strategies), Glasses3DInteraction, GlassesWebAppLink
+├─ Runtime/Background    MetaKeepAlive (foreground service), MetaAutopilot (glasses without Unity)
 ├─ Runtime/Components    MetaDisplayManager, debug panel, samples (counter, robot avatar, avatar chat)
 ├─ Resources/MetaDisplay YUV → RGB camera shader
 ├─ Editor                Setup, Gradle post-processor, menus, inspectors, MP4 recorder, Web App exporter

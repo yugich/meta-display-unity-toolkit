@@ -49,6 +49,8 @@ namespace MetaDisplay
         public GlassesBackground Background = GlassesBackground.None;
         /// <summary>Makes the whole container clickable.</summary>
         public Action OnClick;
+        /// <summary>What the bridge does on its own when this is tapped while the app is in the background (see <see cref="MetaAutopilot"/>).</summary>
+        public string BackgroundAction;
         public readonly List<GlassesNode> Children = new List<GlassesNode>();
 
         internal override string Type => "flex";
@@ -81,7 +83,7 @@ namespace MetaDisplay
             if (PaddingStart.HasValue) w.Prop("paddingStart", PaddingStart.Value);
             if (PaddingEnd.HasValue) w.Prop("paddingEnd", PaddingEnd.Value);
             if (Background != GlassesBackground.None) w.Prop("background", MetaEnum.ToSdk(Background));
-            var click = ctx.RegisterClick(OnClick);
+            var click = ctx.RegisterClick(OnClick, BackgroundAction);
             if (click != null) w.Prop("clickId", click);
             w.BeginArray("children");
             foreach (var child in Children)
@@ -148,6 +150,12 @@ namespace MetaDisplay
         public GlassesButtonStyle Style = GlassesButtonStyle.Primary;
         public GlassesIconName? Icon;
         public Action OnClick;
+        /// <summary>
+        /// What the bridge does on its own when this is tapped while the app is in the background (Unity paused):
+        /// <c>"screen:&lt;key&gt;"</c> shows a screen known to <see cref="MetaAutopilot"/>, <c>"play:&lt;action&gt;"</c>
+        /// plays an action of the 3D view on the glasses. Empty = the tap needs the app (<see cref="OnClick"/>).
+        /// </summary>
+        public string BackgroundAction;
         /// <summary>The first "primary" action gets the focus when the screen appears.</summary>
         public bool Primary;
 
@@ -165,7 +173,7 @@ namespace MetaDisplay
             w.Prop("style", MetaEnum.ToSdk(Style));
             if (Icon.HasValue) w.Prop("icon", GlassesIconNames.ToSdk(Icon.Value));
             if (Primary) w.Prop("primary", true);
-            var click = ctx.RegisterClick(OnClick);
+            var click = ctx.RegisterClick(OnClick, BackgroundAction);
             if (click != null) w.Prop("clickId", click);
         }
     }
@@ -272,15 +280,19 @@ namespace MetaDisplay
     internal sealed class GlassesSendContext
     {
         internal readonly Dictionary<string, Action> Clicks = new Dictionary<string, Action>();
+        /// <summary>Click id → background action ("screen:..." / "play:...") for the autopilot.</summary>
+        internal readonly Dictionary<string, string> Background = new Dictionary<string, string>();
         /// <summary>Only builds the JSON (for comparing/debugging), without sending images.</summary>
         internal bool DryRun;
         int m_Next;
 
-        internal string RegisterClick(Action action)
+        internal string RegisterClick(Action action, string background = null)
         {
-            if (action == null) return null;
+            bool hasBackground = !string.IsNullOrEmpty(background);
+            if (action == null && !hasBackground) return null;
             var id = "c" + (m_Next++).ToString(CultureInfo.InvariantCulture);
             Clicks[id] = action;
+            if (hasBackground) Background[id] = background;
             return id;
         }
     }
@@ -378,6 +390,14 @@ namespace MetaDisplay
         }
 
         public override string ToString() => m_Sb.ToString();
+
+        /// <summary>A JSON string literal (quotes included).</summary>
+        internal static string Quote(string s)
+        {
+            var w = new GlassesJson();
+            w.Escape(s);
+            return w.m_Sb.ToString();
+        }
 
         /// <summary>Serializes the tree. The root must be a <see cref="FlexNode"/>.</summary>
         internal static string Serialize(GlassesNode root, GlassesSendContext ctx)
